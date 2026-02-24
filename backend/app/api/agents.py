@@ -25,7 +25,8 @@ router = APIRouter(prefix="/api/agents", tags=["agents"])
 @router.get("", response_model=AgentListResponse)
 async def list_agents(
     database: Optional[str] = None,
-    schema: Optional[str] = None
+    schema: Optional[str] = None,
+    connection: Optional[str] = None
 ) -> AgentListResponse:
     """
     List available Cortex Agents.
@@ -42,13 +43,14 @@ async def list_agents(
     Args:
         database: Optional database filter
         schema: Optional schema filter (requires database)
+        connection: Snow CLI connection name to use
         
     Returns:
         AgentListResponse: List of agents with metadata
     """
     session = None
     try:
-        session = get_session()
+        session = get_session(connection)
         
         # Build the SHOW AGENTS query
         if database and schema:
@@ -63,19 +65,20 @@ async def list_agents(
         
         agents = []
         for row in result:
-            # SHOW AGENTS returns columns like:
-            # created_on, name, database_name, schema_name, comment, ...
             agents.append(AgentInfo(
                 name=row["name"],
                 database=row["database_name"],
                 schema=row["schema_name"],
-                comment=row.get("comment"),
-                created_on=str(row.get("created_on")) if row.get("created_on") else None
+                comment=row["comment"] if "comment" in row.asDict() else None,
+                created_on=str(row["created_on"]) if "created_on" in row.asDict() else None
             ))
         
         return AgentListResponse(agents=agents)
         
     except Exception as e:
+        import traceback
+        print(f"ERROR listing agents: {str(e)}")
+        print(traceback.format_exc())
         raise HTTPException(
             status_code=500,
             detail=f"Failed to list agents: {str(e)}"
@@ -89,7 +92,8 @@ async def list_agents(
 async def get_agent_details(
     database: str,
     schema: str,
-    name: str
+    name: str,
+    connection: Optional[str] = None
 ) -> dict:
     """
     Get detailed information about a specific agent.
@@ -105,13 +109,14 @@ async def get_agent_details(
         database: Agent's database
         schema: Agent's schema
         name: Agent name
+        connection: Snow CLI connection name to use
         
     Returns:
         dict: Agent specification details
     """
     session = None
     try:
-        session = get_session()
+        session = get_session(connection)
         
         # Get agent specification
         query = f"DESCRIBE AGENT {database}.{schema}.{name}"

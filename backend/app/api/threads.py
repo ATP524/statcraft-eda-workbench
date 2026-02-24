@@ -7,7 +7,7 @@ Threads maintain conversation state on the Snowflake server side.
 
 Workflow:
 1. Create a thread: POST /api/v2/cortex/threads
-   -> Returns: { "thread_id": "abc-123" }
+   -> Returns: { "thread_id": 59935229561, ... }  # Integer!
 
 2. Send first message with thread_id and parent_message_id=0
    -> Response includes message_id in metadata event
@@ -22,9 +22,10 @@ Benefits:
 """
 
 from fastapi import APIRouter, HTTPException
+from typing import Optional
 import httpx
 
-from app.auth.snowflake import get_account_url, get_auth_headers
+from app.auth.snowflake import get_account_url_uncached, get_auth_headers
 from app.models.schemas import CreateThreadRequest, ThreadResponse
 from app.config import get_settings
 
@@ -33,7 +34,10 @@ router = APIRouter(prefix="/api/threads", tags=["threads"])
 
 
 @router.post("", response_model=ThreadResponse)
-async def create_thread(request: CreateThreadRequest) -> ThreadResponse:
+async def create_thread(
+    request: CreateThreadRequest = CreateThreadRequest(),
+    connection: Optional[str] = None
+) -> ThreadResponse:
     """
     Create a new conversation thread.
     
@@ -41,37 +45,40 @@ async def create_thread(request: CreateThreadRequest) -> ThreadResponse:
     ------------------------
     Endpoint: POST /api/v2/cortex/threads
     
-    Request body:
-    {
-      "origin_application": "my-app-name"
-    }
+    Request body: {} (empty works, or optional origin_application)
     
     Response:
     {
-      "thread_id": "abc-123-def-456"
+      "thread_id": 59935229561,  # Integer!
+      "thread_name": "",
+      "origin_application": "",
+      "created_on": 1771949817845,
+      "updated_on": 1771949817845
     }
     
-    The origin_application field helps with debugging and analytics
-    by identifying which application created the thread.
-    
     Args:
-        request: Thread creation request
+        request: Thread creation request (optional)
+        connection: Snow CLI connection name to use
         
     Returns:
-        ThreadResponse: Contains the thread_id
+        ThreadResponse: Contains the thread_id (integer)
     """
     settings = get_settings()
-    account_url = get_account_url()
-    headers = get_auth_headers()
+    account_url = get_account_url_uncached(connection)
+    headers = get_auth_headers(connection)
     
     url = f"{account_url}/api/v2/cortex/threads"
+    
+    body = {}
+    if request.origin_application:
+        body["origin_application"] = request.origin_application
     
     async with httpx.AsyncClient(timeout=settings.api_timeout_seconds) as client:
         try:
             response = await client.post(
                 url,
                 headers=headers,
-                json={"origin_application": request.origin_application}
+                json=body
             )
             
             if response.status_code != 200:
@@ -81,7 +88,7 @@ async def create_thread(request: CreateThreadRequest) -> ThreadResponse:
                 )
             
             data = response.json()
-            return ThreadResponse(thread_id=data["thread_id"])
+            return ThreadResponse(thread_id=int(data["thread_id"]))
             
         except httpx.RequestError as e:
             raise HTTPException(
@@ -91,29 +98,23 @@ async def create_thread(request: CreateThreadRequest) -> ThreadResponse:
 
 
 @router.get("/{thread_id}/messages")
-async def get_thread_messages(thread_id: str) -> dict:
+async def get_thread_messages(
+    thread_id: int,
+    connection: Optional[str] = None
+) -> dict:
     """
     Get messages in a thread.
     
-    CONCEPT: Thread Message Retrieval
-    ---------------------------------
-    Endpoint: GET /api/v2/cortex/threads/{thread_id}/messages
-    
-    Returns the conversation history stored in the thread.
-    Useful for:
-    - Displaying conversation history
-    - Resuming conversations
-    - Debugging multi-turn issues
-    
     Args:
         thread_id: The thread identifier
+        connection: Snow CLI connection name to use
         
     Returns:
         dict: Thread messages and metadata
     """
     settings = get_settings()
-    account_url = get_account_url()
-    headers = get_auth_headers()
+    account_url = get_account_url_uncached(connection)
+    headers = get_auth_headers(connection)
     
     url = f"{account_url}/api/v2/cortex/threads/{thread_id}/messages"
     
@@ -137,27 +138,23 @@ async def get_thread_messages(thread_id: str) -> dict:
 
 
 @router.delete("/{thread_id}")
-async def delete_thread(thread_id: str) -> dict:
+async def delete_thread(
+    thread_id: int,
+    connection: Optional[str] = None
+) -> dict:
     """
     Delete a conversation thread.
     
-    CONCEPT: Thread Cleanup
-    -----------------------
-    Threads persist until explicitly deleted or they expire.
-    Delete threads when:
-    - User ends the conversation
-    - Implementing conversation history limits
-    - Cleaning up test data
-    
     Args:
         thread_id: The thread identifier
+        connection: Snow CLI connection name to use
         
     Returns:
         dict: Confirmation message
     """
     settings = get_settings()
-    account_url = get_account_url()
-    headers = get_auth_headers()
+    account_url = get_account_url_uncached(connection)
+    headers = get_auth_headers(connection)
     
     url = f"{account_url}/api/v2/cortex/threads/{thread_id}"
     

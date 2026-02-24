@@ -15,6 +15,26 @@ from pydantic import BaseModel, Field
 
 
 # =============================================================================
+# Connection Models
+# =============================================================================
+
+class ConnectionInfo(BaseModel):
+    """Information about a Snow CLI connection."""
+    name: str
+    account: str
+    user: str
+    warehouse: Optional[str] = None
+    authenticator: str = "snowflake"
+    is_default: bool = False
+
+
+class ConnectionListResponse(BaseModel):
+    """Response containing list of available connections."""
+    connections: List[ConnectionInfo]
+    default_connection: str
+
+
+# =============================================================================
 # Agent Models
 # =============================================================================
 
@@ -49,12 +69,12 @@ class CreateThreadRequest(BaseModel):
     Creating a thread returns a thread_id that should be
     included in all subsequent agent:run requests.
     """
-    origin_application: str = "cortex-agents-demo"
+    origin_application: Optional[str] = None
 
 
 class ThreadResponse(BaseModel):
     """Response from thread creation."""
-    thread_id: str
+    thread_id: int
 
 
 # =============================================================================
@@ -118,7 +138,7 @@ class AgentRunRequest(BaseModel):
     agent_name: str
     
     # Thread management (for multi-turn)
-    thread_id: Optional[str] = None
+    thread_id: Optional[int] = None
     parent_message_id: Optional[int] = 0
     
     # The message to send
@@ -161,7 +181,7 @@ class AgentRunRequestDirect(BaseModel):
        - Pass tools and tool_resources in the request body
        - More flexible but requires more configuration per request
     """
-    thread_id: Optional[str] = None
+    thread_id: Optional[int] = None
     parent_message_id: Optional[int] = 0
     messages: List[Message]
     stream: bool = True
@@ -198,3 +218,54 @@ class SSEEvent(BaseModel):
     """
     event: str
     data: Dict[str, Any]
+
+
+# =============================================================================
+# Conversation Models
+# =============================================================================
+
+class ConversationCreate(BaseModel):
+    """Request to create a new conversation."""
+    connection_name: str
+    agent_fqn: str
+    title: Optional[str] = None
+    thread_id: Optional[int] = None
+
+
+class ConversationUpdate(BaseModel):
+    """Request to update a conversation."""
+    title: Optional[str] = None
+    thread_id: Optional[int] = None
+
+
+class MessageCreate(BaseModel):
+    """Request to add a message to a conversation."""
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class ConversationMessage(BaseModel):
+    """A message in a conversation."""
+    id: str
+    conversation_id: str
+    role: str
+    content: str
+    created_at: str
+
+
+class Conversation(BaseModel):
+    """A conversation with its messages."""
+    id: str
+    connection_name: str
+    agent_fqn: str
+    title: Optional[str] = None
+    thread_id: Optional[int] = None
+    created_at: str
+    updated_at: str
+    message_count: Optional[int] = 0
+    messages: Optional[List[ConversationMessage]] = None
+
+
+class ConversationListResponse(BaseModel):
+    """Response containing list of conversations."""
+    conversations: List[Conversation]

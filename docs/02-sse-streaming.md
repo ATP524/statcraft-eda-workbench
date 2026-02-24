@@ -46,7 +46,7 @@ Events are separated by blank lines. The data field contains JSON.
 ```typescript
 case 'response.text.delta':
   const delta = data as TextDeltaEvent;
-  streamingText += delta.text;  // Concatenate for full response
+  streamingText += delta.text;
   updateUI(streamingText);
   break;
 ```
@@ -64,6 +64,8 @@ case 'response.text.delta':
   "signature": "abc123"
 }
 ```
+
+**UI Display**: This demo shows thinking in a collapsible purple block with a 🧠 brain icon.
 
 ### `response.status`
 
@@ -88,7 +90,7 @@ Common statuses:
 
 **Purpose**: Agent is invoking a tool.
 
-**Use case**: Show which tool is being used.
+**Use case**: Show which tool is being used and its inputs.
 
 ```json
 {
@@ -103,11 +105,13 @@ Common statuses:
 }
 ```
 
+**UI Display**: This demo shows tool usage in a collapsible blue block with a 🔧 wrench icon.
+
 ### `response.tool_result`
 
 **Purpose**: Result from tool execution.
 
-**Use case**: Process tool outputs.
+**Use case**: Display tool outputs and status.
 
 ```json
 {
@@ -127,6 +131,8 @@ Common statuses:
   "status": "success"
 }
 ```
+
+**UI Display**: This demo shows results in a collapsible green (success) or red (error) block with ✅/❌ icons.
 
 ### `response.table`
 
@@ -156,6 +162,8 @@ Common statuses:
 }
 ```
 
+**UI Display**: This demo shows tables in a collapsible amber block with column headers and data rows.
+
 ### `response.chart`
 
 **Purpose**: Vega-Lite chart specification.
@@ -169,6 +177,8 @@ Common statuses:
   "chart_spec": "{\"$schema\":\"https://vega.github.io/schema/vega-lite/v5.json\",...}"
 }
 ```
+
+**UI Display**: This demo shows charts in a collapsible indigo block (spec preview).
 
 ### `metadata`
 
@@ -238,7 +248,9 @@ const response = await fetch('/api/agent/run', {
 });
 
 let streamingText = '';
+let thinkingText = '';
 let messageId = null;
+const toolEvents = [];
 
 const stream = events(response);
 for await (const event of stream) {
@@ -249,11 +261,30 @@ for await (const event of stream) {
   switch (event.event) {
     case 'response.text.delta':
       streamingText += data.text;
-      updateUI(streamingText);
+      updateTextUI(streamingText);
+      break;
+
+    case 'response.thinking.delta':
+      thinkingText += data.text;
+      updateThinkingUI(thinkingText);
       break;
       
     case 'response.status':
       showStatus(data.message);
+      break;
+
+    case 'response.tool_use':
+      toolEvents.push({ type: 'tool_use', data });
+      showToolUse(data.name, data.input);
+      break;
+
+    case 'response.tool_result':
+      toolEvents.push({ type: 'tool_result', data });
+      showToolResult(data.name, data.status, data.content);
+      break;
+
+    case 'response.table':
+      showTable(data.result_set, data.title);
       break;
       
     case 'metadata':
@@ -305,6 +336,7 @@ async def run_agent(request: dict):
 3. **Buffer partial responses** - Text deltas need concatenation
 4. **Show status updates** - Improves user experience
 5. **Handle errors gracefully** - Display user-friendly messages
+6. **Display tool activity** - Show thinking, tool use, and results for transparency
 
 ## Next Steps
 

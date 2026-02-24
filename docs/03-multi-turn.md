@@ -34,17 +34,19 @@ Agent: "Here's the regional breakdown..."  ✅
 POST /api/v2/cortex/threads
 Content-Type: application/json
 
-{
-  "origin_application": "my-app"
-}
+{}
 ```
+
+> **Note**: The request body should be empty `{}`. Do NOT include `origin_application` or other fields.
 
 Response:
 ```json
 {
-  "thread_id": "abc-123-def-456"
+  "thread_id": 59935229605
 }
 ```
+
+> **Important**: `thread_id` is an **integer**, not a UUID string!
 
 ### 2. Send First Message
 
@@ -55,7 +57,7 @@ POST /api/v2/databases/{db}/schemas/{schema}/agents/{name}:run
 Content-Type: application/json
 
 {
-  "thread_id": "abc-123-def-456",
+  "thread_id": 59935229605,
   "parent_message_id": 0,
   "messages": [
     {
@@ -86,7 +88,7 @@ POST /api/v2/databases/{db}/schemas/{schema}/agents/{name}:run
 Content-Type: application/json
 
 {
-  "thread_id": "abc-123-def-456",
+  "thread_id": 59935229605,
   "parent_message_id": 1,
   "messages": [
     {
@@ -109,15 +111,15 @@ DELETE /api/v2/cortex/threads/{thread_id}
 
 ```
 Turn 1:
-  Request:  { thread_id: "abc", parent_message_id: 0 }
+  Request:  { thread_id: 59935229605, parent_message_id: 0 }
   Response: metadata.message_id = 1
 
 Turn 2:
-  Request:  { thread_id: "abc", parent_message_id: 1 }
+  Request:  { thread_id: 59935229605, parent_message_id: 1 }
   Response: metadata.message_id = 2
 
 Turn 3:
-  Request:  { thread_id: "abc", parent_message_id: 2 }
+  Request:  { thread_id: 59935229605, parent_message_id: 2 }
   Response: metadata.message_id = 3
 
 ...and so on
@@ -129,7 +131,7 @@ Turn 3:
 
 ```typescript
 interface ConversationState {
-  threadId: string | null;
+  threadId: number | null;  // Integer, not string!
   parentMessageId: number;
 }
 
@@ -138,13 +140,22 @@ const [state, setState] = useState<ConversationState>({
   parentMessageId: 0,
 });
 
+async function createThread(): Promise<number | null> {
+  const response = await fetch('/api/threads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),  // Empty body!
+  });
+  const data = await response.json();
+  return data.thread_id;  // Returns integer
+}
+
 async function sendMessage(text: string) {
   // Ensure we have a thread
   let threadId = state.threadId;
   if (!threadId) {
-    const response = await fetch('/api/threads', { method: 'POST' });
-    const data = await response.json();
-    threadId = data.thread_id;
+    threadId = await createThread();
+    if (!threadId) return;
     setState(prev => ({ ...prev, threadId }));
   }
   
@@ -157,6 +168,7 @@ async function sendMessage(text: string) {
   
   const response = await fetch('/api/agent/run', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
   
@@ -178,17 +190,18 @@ async function sendMessage(text: string) {
 ```python
 class ConversationManager:
     def __init__(self):
-        self.thread_id = None
-        self.parent_message_id = 0
+        self.thread_id: int | None = None  # Integer type
+        self.parent_message_id: int = 0
     
-    async def create_thread(self):
+    async def create_thread(self) -> int:
         async with httpx.AsyncClient() as client:
             response = await client.post(
                 f"{SNOWFLAKE_URL}/api/v2/cortex/threads",
                 headers=get_auth_headers(),
-                json={"origin_application": "my-app"}
+                json={}  # Empty body!
             )
             self.thread_id = response.json()["thread_id"]
+            return self.thread_id
     
     async def send_message(self, text: str):
         if not self.thread_id:
@@ -240,8 +253,17 @@ You can also maintain context by sending full conversation history:
 3. **Handle thread creation failures** - Retry or fall back to stateless
 4. **Clean up threads** - Delete when conversation ends
 5. **Consider thread expiration** - Threads may expire after inactivity
+6. **Use integer types** - thread_id and message_id are integers, not strings
 
 ## Common Issues
+
+### 400 Error on Thread Creation
+
+**Symptom**: Thread creation fails with 400 Bad Request
+
+**Cause**: Sending extra fields like `origin_application` in request body
+
+**Fix**: Send empty JSON body `{}`
 
 ### Lost Context
 
@@ -258,6 +280,14 @@ You can also maintain context by sending full conversation history:
 **Cause**: Thread expired or was deleted
 
 **Fix**: Create a new thread and start fresh
+
+### Type Errors with thread_id
+
+**Symptom**: Type errors when passing thread_id
+
+**Cause**: Treating thread_id as string instead of number
+
+**Fix**: Use `number` type in TypeScript, `int` in Python
 
 ### Inconsistent State
 

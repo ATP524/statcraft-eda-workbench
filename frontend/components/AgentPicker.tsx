@@ -6,37 +6,50 @@
  * Instead of hardcoding agent names, we fetch available agents
  * from the backend (which uses SHOW AGENTS via Snowpark).
  * 
- * This allows users to:
- * - See all agents they have access to
- * - Select different agents without config changes
- * - Switch agents mid-session
+ * The component accepts a connection parameter to fetch agents
+ * from the selected Snowflake account.
  */
 
 'use client';
 
 import { useEffect, useState } from 'react';
 import { AgentInfo } from '@/lib/types/agent';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Bot } from 'lucide-react';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 interface AgentPickerProps {
   selectedAgent: AgentInfo | null;
   onSelectAgent: (agent: AgentInfo) => void;
+  connection: string | null;
 }
 
-export function AgentPicker({ selectedAgent, onSelectAgent }: AgentPickerProps) {
+export function AgentPicker({ selectedAgent, onSelectAgent, connection }: AgentPickerProps) {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(false);
 
   useEffect(() => {
+    if (!connection) {
+      setAgents([]);
+      return;
+    }
+
     async function fetchAgents() {
+      setLoading(true);
+      setError(null);
+      
       try {
-        const response = await fetch(`${API_URL}/api/agents`);
+        const url = new URL(`${API_URL}/api/agents`);
+        if (connection) {
+          url.searchParams.set('connection', connection);
+        }
+        
+        const response = await fetch(url.toString());
         if (!response.ok) {
-          throw new Error('Failed to fetch agents');
+          const text = await response.text();
+          throw new Error(text || 'Failed to fetch agents');
         }
         const data = await response.json();
         setAgents(data.agents);
@@ -47,13 +60,23 @@ export function AgentPicker({ selectedAgent, onSelectAgent }: AgentPickerProps) 
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unknown error');
+        setAgents([]);
       } finally {
         setLoading(false);
       }
     }
 
     fetchAgents();
-  }, [onSelectAgent, selectedAgent]);
+  }, [connection, onSelectAgent, selectedAgent]);
+
+  if (!connection) {
+    return (
+      <div className="flex items-center gap-2 px-4 py-2 bg-gray-100 dark:bg-gray-800 rounded-lg text-gray-500 dark:text-gray-400 text-sm">
+        <Bot className="w-4 h-4" />
+        Select a connection first
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -66,8 +89,8 @@ export function AgentPicker({ selectedAgent, onSelectAgent }: AgentPickerProps) 
 
   if (error) {
     return (
-      <div className="px-4 py-2 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded-lg text-sm">
-        Error: {error}
+      <div className="px-4 py-2 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded-lg text-sm max-w-xs truncate" title={error}>
+        Error: {error.slice(0, 50)}...
       </div>
     );
   }
@@ -75,7 +98,7 @@ export function AgentPicker({ selectedAgent, onSelectAgent }: AgentPickerProps) 
   if (agents.length === 0) {
     return (
       <div className="px-4 py-2 bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-300 rounded-lg text-sm">
-        No agents found. Create an agent in Snowflake first.
+        No agents found
       </div>
     );
   }
@@ -86,6 +109,7 @@ export function AgentPicker({ selectedAgent, onSelectAgent }: AgentPickerProps) 
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center gap-2 px-4 py-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-lg transition-colors"
       >
+        <Bot className="w-4 h-4 text-blue-500" />
         <span className="text-sm font-medium">
           {selectedAgent ? (
             <>

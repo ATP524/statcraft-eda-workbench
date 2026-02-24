@@ -1,50 +1,55 @@
 /**
- * Custom hook for streaming agent responses.
+ * Custom hook for streaming agent responses with conversation persistence.
  * 
- * CONCEPT: SSE Consumption with fetch-event-stream
- * ------------------------------------------------
- * This hook uses the fetch-event-stream library (same as Snowflake's
- * official React examples) to consume Server-Sent Events.
- * 
- * Key features:
- * - Async iteration over events
- * - Automatic parsing of SSE format
- * - Type-safe event handling
- * 
- * The hook manages:
- * - Message state
- * - Thread ID for multi-turn
- * - Parent message ID tracking
- * - Streaming status
+ * CONCEPT: SSE Consumption with Conversation History
+ * --------------------------------------------------
+ * This hook manages:
+ * - Message state and streaming
+ * - Thread ID for multi-turn conversations
+ * - Conversation persistence to PostgreSQL
+ * - Loading existing conversations
  */
 
 'use client';
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { events } from 'fetch-event-stream';
 import {
   Message,
+  MessageContent,
   AgentInfo,
   TextDeltaEvent,
   MetadataEvent,
   StatusEvent,
   ChatState,
 } from '@/lib/types/agent';
+import { Conversation } from '@/lib/types/conversation';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 interface UseAgentStreamOptions {
   agent: AgentInfo | null;
+  connection: string | null;
+  activeConversation: Conversation | null;
+  onConversationCreated?: (conversation: Conversation) => void;
+  onMessageSaved?: () => void;
 }
 
 interface UseAgentStreamReturn {
   state: ChatState;
   sendMessage: (text: string) => Promise<void>;
-  createThread: () => Promise<string | null>;
+  createThread: () => Promise<number | null>;
   resetConversation: () => void;
+  loadConversation: (conversation: Conversation) => Promise<void>;
 }
 
-export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStreamReturn {
+export function useAgentStream({
+  agent,
+  connection,
+  activeConversation,
+  onConversationCreated,
+  onMessageSaved,
+}: UseAgentStreamOptions): UseAgentStreamReturn {
   const [state, setState] = useState<ChatState>({
     messages: [],
     threadId: null,
@@ -55,21 +60,112 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
   });
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const conversationIdRef = useRef<string | null>(null);
+
+  // Update conversation ID ref when active conversation changes
+  useEffect(() => {
+    conversationIdRef.current = activeConversation?.id || null;
+  }, [activeConversation]);
+
+  /**
+   * Create a new conversation in the database.
+   */
+  const createConversation = useCallback(async (
+    threadId: number,
+    title: string
+  ): Promise<Conversation | null> => {
+    if (!agent || !connection) return null;
+
+    try {
+      const response = await fetch(`${API_URL}/api/conversations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connection_name: connection,
+          agent_fqn: `${agent.database}.${agent.schema}.${agent.name}`,
+          thread_id: threadId,
+          title: title.slice(0, 50) + (title.length > 50 ? '...' : ''),
+        }),
+      });
+
+      if (!response.ok) throw new Error('Failed to create conversation');
+      return await response.json();
+    } catch (error) {
+      console.error('Error creating conversation:', error);
+      return null;
+    }
+  }, [agent, connection]);
+
+  /**
+   * Save a message to the database.
+   */
+  const saveMessage = useCallback(async (
+    conversationId: string,
+    role: 'user' | 'assistant',
+    content: string
+  ): Promise<void> => {
+    try {
+      await fetch(`${API_URL}/api/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role, content }),
+      });
+      onMessageSaved?.();
+    } catch (error) {
+      console.error('Error saving message:', error);
+    }
+  }, [onMessageSaved]);
+
+  /**
+   * Load an existing conversation.
+   */
+  const loadConversation = useCallback(async (conversation: Conversation) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    try {
+      const response = await fetch(`${API_URL}/api/conversations/${conversation.id}`);
+      if (!response.ok) throw new Error('Failed to load conversation');
+      
+      const data: Conversation = await response.json();
+      conversationIdRef.current = data.id;
+
+      const messages: Message[] = (data.messages || []).map(msg => ({
+        role: msg.role as 'user' | 'assistant',
+        content: [{ type: 'text', text: msg.content }],
+      }));
+
+      setState({
+        messages,
+        threadId: data.thread_id,
+        parentMessageId: messages.length > 0 ? messages.length : 0,
+        isStreaming: false,
+        currentStatus: null,
+        error: null,
+      });
+    } catch (error) {
+      setState(prev => ({
+        ...prev,
+        error: error instanceof Error ? error.message : 'Failed to load conversation',
+      }));
+    }
+  }, []);
 
   /**
    * Create a new conversation thread.
-   * 
-   * CONCEPT: Thread Creation
-   * ------------------------
-   * Before starting a conversation, create a thread to maintain context.
-   * The thread_id returned should be stored and passed to all agent:run calls.
    */
-  const createThread = useCallback(async (): Promise<string | null> => {
+  const createThread = useCallback(async (): Promise<number | null> => {
     try {
-      const response = await fetch(`${API_URL}/api/threads`, {
+      const url = new URL(`${API_URL}/api/threads`);
+      if (connection) {
+        url.searchParams.set('connection', connection);
+      }
+
+      const response = await fetch(url.toString(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ origin_application: 'cortex-agents-demo' }),
+        body: JSON.stringify({}),
       });
 
       if (!response.ok) {
@@ -93,7 +189,7 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
       }));
       return null;
     }
-  }, []);
+  }, [connection]);
 
   /**
    * Reset the conversation state.
@@ -103,6 +199,7 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
       abortControllerRef.current.abort();
     }
     
+    conversationIdRef.current = null;
     setState({
       messages: [],
       threadId: null,
@@ -115,18 +212,15 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
 
   /**
    * Send a message to the agent and stream the response.
-   * 
-   * CONCEPT: SSE Streaming Flow
-   * ---------------------------
-   * 1. Add user message to state
-   * 2. Send request to backend
-   * 3. Iterate over SSE events
-   * 4. Update state as events arrive
-   * 5. Extract message_id from metadata for next turn
    */
   const sendMessage = useCallback(async (text: string) => {
     if (!agent) {
       setState(prev => ({ ...prev, error: 'No agent selected' }));
+      return;
+    }
+
+    if (!connection) {
+      setState(prev => ({ ...prev, error: 'No connection selected' }));
       return;
     }
 
@@ -164,14 +258,24 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
       }
     }
 
+    // Create conversation if this is the first message
+    let currentConversationId = conversationIdRef.current;
+    if (!currentConversationId && state.messages.length === 0) {
+      const newConversation = await createConversation(threadId, text);
+      if (newConversation) {
+        currentConversationId = newConversation.id;
+        conversationIdRef.current = currentConversationId;
+        onConversationCreated?.(newConversation);
+      }
+    }
+
+    // Save user message
+    if (currentConversationId) {
+      await saveMessage(currentConversationId, 'user', text);
+    }
+
     try {
       // Build request
-      // CONCEPT: Agent Run Request
-      // --------------------------
-      // Key fields:
-      // - thread_id: Links messages in a conversation
-      // - parent_message_id: ID of previous assistant message (0 for first)
-      // - messages: Current message to send
       const request = {
         database: agent.database,
         schema: agent.schema,
@@ -182,8 +286,12 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
         stream: true,
       };
 
+      // Build URL with connection parameter
+      const url = new URL(`${API_URL}/api/agent/run`);
+      url.searchParams.set('connection', connection);
+
       // Start streaming request
-      const response = await fetch(`${API_URL}/api/agent/run`, {
+      const response = await fetch(url.toString(), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -199,20 +307,49 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
 
       // Create assistant message placeholder
       let assistantContent: string = '';
+      let thinkingContent: string = '';
+      const toolEvents: MessageContent[] = [];
       let newParentMessageId = state.parentMessageId;
 
-      /**
-       * CONCEPT: Event Stream Processing
-       * ---------------------------------
-       * The fetch-event-stream library provides an async iterator
-       * over SSE events. We process each event type differently:
-       * 
-       * - response.text.delta: Append to streaming text
-       * - response.status: Update status display
-       * - metadata: Extract message_id for next turn
-       * - response: Final complete response
-       * - error: Handle errors
-       */
+      const updateAssistantMessage = (textContent: string, thinking: string, tools: MessageContent[]) => {
+        setState(prev => {
+          const messages = [...prev.messages];
+          const contentItems: MessageContent[] = [];
+          
+          if (thinking) {
+            contentItems.push({
+              type: 'thinking',
+              thinking: { text: thinking },
+            });
+          }
+          
+          contentItems.push(...tools);
+          
+          if (textContent) {
+            contentItems.push({ type: 'text', text: textContent });
+          }
+          
+          if (contentItems.length === 0) {
+            contentItems.push({ type: 'text', text: '' });
+          }
+          
+          const lastMsg = messages[messages.length - 1];
+          if (lastMsg?.role === 'assistant') {
+            messages[messages.length - 1] = {
+              role: 'assistant',
+              content: contentItems,
+            };
+          } else {
+            messages.push({
+              role: 'assistant',
+              content: contentItems,
+            });
+          }
+          
+          return { ...prev, messages };
+        });
+      };
+
       const stream = events(response);
       
       for await (const event of stream) {
@@ -222,47 +359,27 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
 
         try {
           const data = JSON.parse(event.data);
-
-          // Handle different event types
           const eventType = event.event || 'message';
 
           switch (eventType) {
             case 'response.text.delta': {
-              // CONCEPT: Streaming Text Deltas
-              // ------------------------------
-              // Each delta contains a small piece of text.
-              // Concatenate them for the full response.
               const delta = data as TextDeltaEvent;
               assistantContent += delta.text;
-              
-              // Update UI with current streaming content
-              setState(prev => {
-                const messages = [...prev.messages];
-                const lastMsg = messages[messages.length - 1];
-                
-                if (lastMsg?.role === 'assistant') {
-                  // Update existing assistant message
-                  messages[messages.length - 1] = {
-                    role: 'assistant',
-                    content: [{ type: 'text', text: assistantContent }],
-                  };
-                } else {
-                  // Add new assistant message
-                  messages.push({
-                    role: 'assistant',
-                    content: [{ type: 'text', text: assistantContent }],
-                  });
-                }
-                
-                return { ...prev, messages };
-              });
+              updateAssistantMessage(assistantContent, thinkingContent, toolEvents);
+              break;
+            }
+
+            case 'response.thinking.delta': {
+              thinkingContent += data.text || '';
+              updateAssistantMessage(assistantContent, thinkingContent, toolEvents);
+              setState(prev => ({
+                ...prev,
+                currentStatus: 'Thinking...',
+              }));
               break;
             }
 
             case 'response.status': {
-              // CONCEPT: Status Updates
-              // -----------------------
-              // Shows what the agent is doing (planning, executing tool, etc.)
               const status = data as StatusEvent;
               setState(prev => ({
                 ...prev,
@@ -272,11 +389,6 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
             }
 
             case 'metadata': {
-              // CONCEPT: Message ID for Multi-Turn
-              // ----------------------------------
-              // The metadata event contains the message_id that should
-              // be used as parent_message_id in the next request.
-              // This is how the server knows which message we're replying to.
               const metadata = data as MetadataEvent;
               if (metadata.metadata?.message_id !== undefined) {
                 newParentMessageId = metadata.metadata.message_id;
@@ -285,39 +397,99 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
             }
 
             case 'response': {
-              // CONCEPT: Final Response
-              // -----------------------
-              // This is the complete aggregated response.
-              // For non-streaming clients, this is the only event needed.
-              // We already built our response from deltas, so we just
-              // update the parent_message_id.
               break;
             }
 
             case 'error': {
-              // Handle error events
               throw new Error(data.message || 'Unknown error');
             }
 
-            case 'response.tool_use':
-            case 'response.tool_result':
-            case 'response.table':
-            case 'response.chart':
-              // These events contain tool usage info
-              // For this demo, we show them in the status
+            case 'response.tool_use': {
+              const toolUseContent: MessageContent = {
+                type: 'tool_use',
+                tool_use: {
+                  tool_use_id: data.tool_use_id || data.id || '',
+                  type: data.type || 'function',
+                  name: data.name || 'unknown',
+                  input: data.input || {},
+                },
+              };
+              toolEvents.push(toolUseContent);
+              updateAssistantMessage(assistantContent, thinkingContent, toolEvents);
               setState(prev => ({
                 ...prev,
-                currentStatus: `Using tool: ${data.name || data.tool_type || 'processing'}`,
+                currentStatus: `Using tool: ${data.name || 'processing'}`,
               }));
               break;
+            }
+
+            case 'response.tool_result': {
+              const toolResultContent: MessageContent = {
+                type: 'tool_result',
+                tool_result: {
+                  tool_use_id: data.tool_use_id || data.id || '',
+                  type: data.type || 'function',
+                  name: data.name || 'unknown',
+                  content: data.content || [],
+                  status: data.status || 'success',
+                },
+              };
+              toolEvents.push(toolResultContent);
+              updateAssistantMessage(assistantContent, thinkingContent, toolEvents);
+              setState(prev => ({
+                ...prev,
+                currentStatus: `Tool result: ${data.name || 'complete'}`,
+              }));
+              break;
+            }
+
+            case 'response.table': {
+              const tableContent: MessageContent = {
+                type: 'table',
+                table: {
+                  tool_use_id: data.tool_use_id || '',
+                  query_id: data.query_id || '',
+                  result_set: data.result_set || { data: [], resultSetMetaData: { numRows: 0, format: '', rowType: [] }, statementHandle: '' },
+                  title: data.title,
+                },
+              };
+              toolEvents.push(tableContent);
+              updateAssistantMessage(assistantContent, thinkingContent, toolEvents);
+              setState(prev => ({
+                ...prev,
+                currentStatus: 'Received table data',
+              }));
+              break;
+            }
+
+            case 'response.chart': {
+              const chartContent: MessageContent = {
+                type: 'chart',
+                chart: {
+                  tool_use_id: data.tool_use_id || '',
+                  chart_spec: typeof data.chart_spec === 'string' ? data.chart_spec : JSON.stringify(data.chart_spec),
+                },
+              };
+              toolEvents.push(chartContent);
+              updateAssistantMessage(assistantContent, thinkingContent, toolEvents);
+              setState(prev => ({
+                ...prev,
+                currentStatus: 'Received chart',
+              }));
+              break;
+            }
           }
         } catch (parseError) {
-          // Non-JSON data, skip
           console.warn('Failed to parse event data:', parseError);
         }
       }
 
-      // Stream complete - update final state
+      // Save assistant message after stream completes
+      if (currentConversationId && assistantContent) {
+        await saveMessage(currentConversationId, 'assistant', assistantContent);
+      }
+
+      // Stream complete
       setState(prev => ({
         ...prev,
         parentMessageId: newParentMessageId,
@@ -327,7 +499,6 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
 
     } catch (error) {
       if ((error as Error).name === 'AbortError') {
-        // Request was cancelled
         return;
       }
 
@@ -338,12 +509,13 @@ export function useAgentStream({ agent }: UseAgentStreamOptions): UseAgentStream
         error: error instanceof Error ? error.message : 'Unknown error',
       }));
     }
-  }, [agent, state.threadId, state.parentMessageId, createThread]);
+  }, [agent, connection, state.threadId, state.parentMessageId, state.messages.length, createThread, createConversation, saveMessage, onConversationCreated]);
 
   return {
     state,
     sendMessage,
     createThread,
     resetConversation,
+    loadConversation,
   };
 }

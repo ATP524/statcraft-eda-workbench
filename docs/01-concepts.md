@@ -15,22 +15,22 @@ A Cortex Agent is an AI-powered assistant that can:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        Cortex Agent                              │
-│                                                                  │
+│                        Cortex Agent                             │
+│                                                                 │
 │  ┌──────────────────────────────────────────────────────────┐   │
-│  │                    Orchestration LLM                      │   │
-│  │                  (claude-4-sonnet, etc.)                  │   │
+│  │                    Orchestration LLM                     │   │
+│  │                  (claude-4-sonnet, etc.)                 │   │
 │  └────────────────────────┬─────────────────────────────────┘   │
-│                           │                                      │
+│                           │                                     │
 │           ┌───────────────┼───────────────┐                     │
 │           │               │               │                     │
 │           ▼               ▼               ▼                     │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐               │
-│  │   Cortex    │ │   Cortex    │ │   Custom    │               │
-│  │   Search    │ │   Analyst   │ │   Tools     │               │
-│  │   (RAG)     │ │ (Text2SQL)  │ │  (UDF/SP)   │               │
-│  └─────────────┘ └─────────────┘ └─────────────┘               │
-│                                                                  │
+│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐                │
+│  │   Cortex    │ │   Cortex    │ │   Custom    │                │
+│  │   Search    │ │   Analyst   │ │   Tools     │                │
+│  │   (RAG)     │ │ (Text2SQL)  │ │  (UDF/SP)   │                │
+│  └─────────────┘ └─────────────┘ └─────────────┘                │
+│                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -39,7 +39,7 @@ A Cortex Agent is an AI-powered assistant that can:
 Agents can be created via SQL:
 
 ```sql
-CREATE OR REPLACE AGENT my_database.my_schema.my_agent
+CREATE OR REPLACE CORTEX AGENT my_database.my_schema.my_agent
   COMMENT = 'My helpful agent'
   FROM SPECIFICATION $$
 {
@@ -93,8 +93,8 @@ POST /api/v2/databases/{database}/schemas/{schema}/agents/{name}:run
 
 ```json
 {
-  "thread_id": "abc-123",           // Optional: for multi-turn
-  "parent_message_id": 0,           // Optional: previous message ID
+  "thread_id": 59935229605,
+  "parent_message_id": 0,
   "messages": [
     {
       "role": "user",
@@ -106,18 +106,20 @@ POST /api/v2/databases/{database}/schemas/{schema}/agents/{name}:run
       ]
     }
   ],
-  "stream": true                    // Default: true for SSE
+  "stream": true
 }
 ```
 
 ### Key Request Fields
 
-| Field | Description |
-|-------|-------------|
-| `thread_id` | Conversation thread identifier (for multi-turn) |
-| `parent_message_id` | ID of the previous message in the thread |
-| `messages` | Array of messages to send |
-| `stream` | Whether to return SSE events (default: true) |
+| Field | Type | Description |
+|-------|------|-------------|
+| `thread_id` | `integer` | Conversation thread identifier (for multi-turn) |
+| `parent_message_id` | `integer` | ID of the previous message in the thread (0 for first message) |
+| `messages` | `array` | Array of messages to send |
+| `stream` | `boolean` | Whether to return SSE events (default: true) |
+
+> **Important**: `thread_id` is an **integer**, not a string/UUID. The API returns large integers like `59935229605`.
 
 ## Response Modes
 
@@ -128,6 +130,15 @@ When `stream: true` (or omitted), the API returns Server-Sent Events:
 ```
 event: response.status
 data: {"message":"Planning the next steps","status":"planning"}
+
+event: response.thinking.delta
+data: {"content_index":0,"text":"I need to query the sales data..."}
+
+event: response.tool_use
+data: {"tool_use_id":"toolu_123","name":"data_analyst","input":{...}}
+
+event: response.tool_result
+data: {"tool_use_id":"toolu_123","status":"success","content":[...]}
 
 event: response.text.delta
 data: {"content_index":0,"text":"Based on"}

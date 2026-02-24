@@ -25,7 +25,7 @@ from typing import Optional
 import httpx
 import json
 
-from app.auth.snowflake import get_account_url, get_auth_headers
+from app.auth.snowflake import get_account_url_uncached, get_auth_headers
 from app.models.schemas import AgentRunRequest
 from app.services.sse_handler import format_sse_event
 from app.config import get_settings
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 
 
 @router.post("/run")
-async def run_agent(request: AgentRunRequest):
+async def run_agent(request: AgentRunRequest, connection: Optional[str] = None):
     """
     Run a Cortex Agent and stream the response.
     
@@ -60,35 +60,25 @@ async def run_agent(request: AgentRunRequest):
     
     Args:
         request: Agent run request with message and thread info
+        connection: Snow CLI connection name to use
         
     Returns:
         StreamingResponse: SSE event stream
     """
     settings = get_settings()
-    account_url = get_account_url()
-    headers = get_auth_headers()
+    account_url = get_account_url_uncached(connection)
+    headers = get_auth_headers(connection)
     
     # Add SSE accept header
     headers["Accept"] = "text/event-stream"
     
     # Build the agent:run URL
-    # Format: /api/v2/databases/{db}/schemas/{schema}/agents/{name}:run
     url = (
         f"{account_url}/api/v2/databases/{request.database}"
         f"/schemas/{request.schema_name}/agents/{request.agent_name}:run"
     )
     
     # Build the request body
-    # CONCEPT: Request Body Structure
-    # --------------------------------
-    # Required fields:
-    # - messages: Array of {role, content} objects
-    #
-    # Optional fields for multi-turn:
-    # - thread_id: Links to a conversation thread
-    # - parent_message_id: Previous message ID (0 for first message)
-    #
-    # The 'stream' field defaults to true for SSE responses
     body = {
         "messages": [msg.model_dump() for msg in request.messages],
         "stream": request.stream
@@ -102,14 +92,6 @@ async def run_agent(request: AgentRunRequest):
     async def event_generator():
         """
         Async generator that yields SSE events.
-        
-        CONCEPT: Async Streaming
-        ------------------------
-        We use httpx's streaming capability to read the response
-        incrementally. This is crucial for SSE because:
-        1. We don't wait for the full response
-        2. Events are forwarded as they arrive
-        3. Memory usage stays low
         """
         async with httpx.AsyncClient(timeout=None) as client:
             try:
@@ -145,11 +127,6 @@ async def run_agent(request: AgentRunRequest):
         event_generator(),
         media_type="text/event-stream",
         headers={
-            # CONCEPT: SSE Response Headers
-            # -----------------------------
-            # Cache-Control: no-cache - Prevents caching of stream
-            # Connection: keep-alive - Maintains persistent connection
-            # X-Accel-Buffering: no - Disables nginx buffering
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
@@ -158,30 +135,23 @@ async def run_agent(request: AgentRunRequest):
 
 
 @router.post("/run/sync")
-async def run_agent_sync(request: AgentRunRequest) -> dict:
+async def run_agent_sync(
+    request: AgentRunRequest,
+    connection: Optional[str] = None
+) -> dict:
     """
     Run a Cortex Agent and return a single JSON response (non-streaming).
     
-    CONCEPT: Non-Streaming Mode
-    ---------------------------
-    Set stream=false to receive a single JSON response instead of SSE.
-    
-    Useful when:
-    - Client doesn't support SSE
-    - You need to process the complete response
-    - Simpler integration requirements
-    
-    Tradeoff: User waits longer for any response (no incremental updates)
-    
     Args:
         request: Agent run request with stream=false
+        connection: Snow CLI connection name to use
         
     Returns:
         dict: Complete agent response
     """
     settings = get_settings()
-    account_url = get_account_url()
-    headers = get_auth_headers()
+    account_url = get_account_url_uncached(connection)
+    headers = get_auth_headers(connection)
     headers["Accept"] = "application/json"
     
     url = (
@@ -191,7 +161,7 @@ async def run_agent_sync(request: AgentRunRequest) -> dict:
     
     body = {
         "messages": [msg.model_dump() for msg in request.messages],
-        "stream": False  # Force non-streaming
+        "stream": False
     }
     
     if request.thread_id:

@@ -21,7 +21,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.api import agents, threads, run
+from app.api import agents, threads, run, connections, conversations, docs
+from app.db import init_db, close_db
 
 
 # Create FastAPI app with metadata for documentation
@@ -71,9 +72,12 @@ app.add_middleware(
 
 
 # Register routers
+app.include_router(connections.router)
 app.include_router(agents.router)
 app.include_router(threads.router)
 app.include_router(run.router)
+app.include_router(conversations.router)
+app.include_router(docs.router)
 
 
 @app.get("/")
@@ -125,6 +129,8 @@ async def startup_event():
     print("🚀 Cortex Agents API Demo starting...")
     print(f"📦 Using Snow CLI connection: {settings.snowflake_connection_name}")
     print(f"🌐 Allowing CORS from: {settings.frontend_url}")
+    await init_db()
+    print("🗄️ Database connection pool initialized")
 
 
 @app.on_event("shutdown")
@@ -137,4 +143,5 @@ async def shutdown_event():
     - Flushing buffers
     - Cleanup tasks
     """
+    await close_db()
     print("👋 Cortex Agents API Demo shutting down...")

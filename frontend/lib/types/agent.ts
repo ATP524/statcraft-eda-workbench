@@ -10,6 +10,26 @@
  */
 
 /**
+ * Information about a Snow CLI connection.
+ */
+export interface ConnectionInfo {
+  name: string;
+  account: string;
+  user: string;
+  warehouse?: string;
+  authenticator: string;
+  is_default: boolean;
+}
+
+/**
+ * Response from listing connections.
+ */
+export interface ConnectionListResponse {
+  connections: ConnectionInfo[];
+  default_connection: string;
+}
+
+/**
  * Information about a Cortex Agent.
  */
 export interface AgentInfo {
@@ -36,7 +56,7 @@ export interface AgentListResponse {
  * Store this and include in subsequent requests.
  */
 export interface ThreadResponse {
-  thread_id: string;
+  thread_id: number;
 }
 
 /**
@@ -261,7 +281,7 @@ export interface AgentRunRequest {
   database: string;
   schema: string;
   agent_name: string;
-  thread_id?: string;
+  thread_id?: number;
   parent_message_id?: number;
   messages: Message[];
   stream?: boolean;
@@ -272,7 +292,7 @@ export interface AgentRunRequest {
  */
 export interface ChatState {
   messages: Message[];
-  threadId: string | null;
+  threadId: number | null;
   parentMessageId: number;
   isStreaming: boolean;
   currentStatus: string | null;
