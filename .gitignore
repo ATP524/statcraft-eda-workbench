@@ -10,3 +10,4 @@ venv/
 .vercel
 *.log
 .DS_Store
+NOTES.md

@@ -1,4 +1,4 @@
-.PHONY: help install dev dev-backend dev-frontend docker-up docker-down docker-logs clean
+.PHONY: help install dev dev-db dev-db-stop dev-backend dev-frontend docker-up docker-down docker-logs clean
 
 # Default target
 help:
@@ -7,7 +7,9 @@ help:
 	@echo ""
 	@echo "Local Development:"
 	@echo "  make install        - Install all dependencies (backend + frontend)"
-	@echo "  make dev            - Run both backend and frontend locally"
+	@echo "  make dev            - Run database, backend, and frontend locally"
+	@echo "  make dev-db         - Start only the PostgreSQL database"
+	@echo "  make dev-db-stop    - Stop the PostgreSQL database"
 	@echo "  make dev-backend    - Run only the FastAPI backend"
 	@echo "  make dev-frontend   - Run only the Next.js frontend"
 	@echo ""
@@ -46,14 +48,32 @@ dev-frontend:
 	@echo "🚀 Starting Next.js frontend on http://localhost:3000"
 	cd frontend && npm run dev
 
+dev-db:
+	@echo "🐘 Starting PostgreSQL database..."
+	docker-compose up -d postgres
+	@echo "⏳ Waiting for database to be ready..."
+	@until docker-compose exec -T postgres pg_isready -U demo -d cortex_demo > /dev/null 2>&1; do sleep 1; done
+	@echo "✅ Database ready!"
+
+dev-db-stop:
+	@echo "🛑 Stopping PostgreSQL database..."
+	docker-compose stop postgres
+
 dev:
-	@echo "🚀 Starting both services..."
+	@echo "🚀 Starting all services for local development..."
+	@echo "   Database: PostgreSQL on localhost:5434"
 	@echo "   Backend:  http://localhost:8000"
 	@echo "   Frontend: http://localhost:3000"
 	@echo ""
-	@echo "Run in separate terminals:"
-	@echo "  Terminal 1: make dev-backend"
-	@echo "  Terminal 2: make dev-frontend"
+	@docker-compose up -d postgres
+	@echo "⏳ Waiting for database to be ready..."
+	@until docker-compose exec -T postgres pg_isready -U demo -d cortex_demo > /dev/null 2>&1; do sleep 1; done
+	@echo "✅ Database ready!"
+	@echo ""
+	@trap 'kill 0' EXIT; \
+	(cd backend && DATABASE_URL=postgresql://demo:demo@localhost:5434/cortex_demo SNOWFLAKE_CONNECTION_NAME=$${SNOWFLAKE_CONNECTION_NAME:-default} uv run uvicorn app.main:app --reload --port 8000) & \
+	(cd frontend && npm run dev) & \
+	wait
 
 # ============================================
 # Docker
