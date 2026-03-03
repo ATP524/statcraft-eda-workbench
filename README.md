@@ -1,45 +1,49 @@
 # Understanding the Cortex Agents API
 
-A hands-on demo application that teaches how Snowflake's Cortex Agents API works, with emphasis on:
+A hands-on demo application that teaches how Snowflake's Cortex Agents API works. Built for teams looking to scale AI agents beyond Snowflake Intelligence to custom client applications serving large audiences.
+
+**Why this exists:** Snowflake Intelligence is great for internal users with Snowflake accounts, and integrations with Teams/Slack extend reach further. But when you need full control over the UX — your branding, your auth, your client — the Cortex Agents API lets you serve thousands of users through a single service account.
+
+This app covers:
 
 - **SSE (Server-Sent Events) streaming** for real-time responses
 - **Thread management** for multi-turn conversations
 - **Message ID tracking** for conversation continuity
 - **Tool orchestration** across Cortex Search, Cortex Analyst, and custom tools
+- **Persistence options** including Snowflake Postgres and pg_lake (Iceberg)
 
 ## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                              React Frontend                                  │
-│  ┌─────────────┐  ┌──────────────────┐  ┌─────────────────────────────────┐ │
-│  │  Chat UI    │  │ SSE Consumer     │  │ Thread State Manager            │ │
-│  │             │──│ (fetch-event-    │  │ - thread_id                     │ │
-│  │             │  │  stream)         │  │ - parent_message_id             │ │
-│  └─────────────┘  └────────┬─────────┘  └─────────────────────────────────┘ │
-└────────────────────────────┼────────────────────────────────────────────────┘
-                             │
-                             ▼
+│                         Next.js Frontend (Docs + Chat)                      │
+│  ┌──────────────┐  ┌───────────────────┐  ┌──────────────────────────────┐ │
+│  │  Chat UI     │  │ Interactive Docs  │  │ SSE Consumer                 │ │
+│  │  /chat       │  │ /(docs)/*         │  │ (fetch-event-stream)         │ │
+│  └──────────────┘  └───────────────────┘  └─────────────┬────────────────┘ │
+└──────────────────────────────────────────────────────────┼─────────────────┘
+                                                           │
+                                                           ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                            FastAPI Backend                                   │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌────────────────────────────┐   │
-│  │ /api/agents     │  │ /api/threads    │  │ /api/agent/run             │   │
-│  │ List agents via │  │ Create/manage   │  │ Proxy SSE stream from      │   │
-│  │ Snowpark        │  │ threads         │  │ Cortex Agents API          │   │
-│  └────────┬────────┘  └────────┬────────┘  └──────────────┬─────────────┘   │
-│           │                    │                          │                  │
-│           └────────────────────┴──────────────────────────┘                  │
-│                                │                                             │
-│                    Snow CLI Connection (local)                               │
-└────────────────────────────────┼────────────────────────────────────────────┘
-                                 │
-                                 ▼
+│  ┌────────────────┐  ┌────────────────┐  ┌──────────────────────────────┐   │
+│  │ /api/agents    │  │ /api/threads   │  │ /api/agent/run               │   │
+│  │ List agents    │  │ Create/manage  │  │ Proxy SSE stream from        │   │
+│  │                │  │ threads        │  │ Cortex Agents API            │   │
+│  └────────────────┘  └────────────────┘  └──────────────────────────────┘   │
+│  ┌────────────────┐  ┌────────────────┐                                     │
+│  │ /api/conns     │  │ /api/convos    │  PostgreSQL (optional persistence)  │
+│  │ Snow CLI conns │  │ Conversations  │                                     │
+│  └────────────────┘  └────────────────┘                                     │
+└──────────────────────────────────────────────────────────┼─────────────────┘
+                                                           │
+                                                           ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                         Snowflake Cortex                                     │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌────────────────────────────┐   │
-│  │ Cortex Search   │  │ Cortex Analyst  │  │ Custom Tools (UDFs/SPs)    │   │
-│  │ (RAG)           │  │ (Text-to-SQL)   │  │                            │   │
-│  └─────────────────┘  └─────────────────┘  └────────────────────────────┘   │
+│  ┌────────────────┐  ┌────────────────┐  ┌──────────────────────────────┐   │
+│  │ Cortex Search  │  │ Cortex Analyst │  │ Custom Tools (UDFs/SPs)      │   │
+│  │ (RAG)          │  │ (Text-to-SQL)  │  │                              │   │
+│  └────────────────┘  └────────────────┘  └──────────────────────────────┘   │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -60,44 +64,57 @@ A hands-on demo application that teaches how Snowflake's Cortex Agents API works
 
 ## Quick Start
 
-### Option 1: Docker Compose (Recommended)
+Run `make help` to see all available commands.
 
 ```bash
-# Copy environment template
-cp .env.example .env
+# Install all dependencies (backend + frontend)
+make install
 
-# Edit .env with your Snow CLI connection name
-# SNOWFLAKE_CONNECTION_NAME=your_connection
-
-# Start both services
-docker-compose up --build
-```
-
-Open http://localhost:3000
-
-### Option 2: Local Development
-
-**Backend:**
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate  # or `venv\Scripts\activate` on Windows
-pip install -r requirements.txt
-
-# Set your Snow CLI connection
+# Set your Snow CLI connection (optional, defaults to 'default')
 export SNOWFLAKE_CONNECTION_NAME=your_connection
 
-uvicorn app.main:app --reload --port 8000
+# Start everything: database, backend, and frontend
+make dev
 ```
 
-**Frontend:**
+Open http://localhost:3000 for docs, http://localhost:3000/chat for the demo.
+
+### Individual Services
+
 ```bash
-cd frontend
-npm install
-npm run dev
+make dev-db          # Start only PostgreSQL
+make dev-backend     # Start only the FastAPI backend (port 8000)
+make dev-frontend    # Start only the Next.js frontend (port 3000)
 ```
 
-Open http://localhost:3000
+### Docker
+
+```bash
+make docker-up       # Build and start all services
+make docker-down     # Stop everything
+make docker-logs     # Tail logs
+make docker-rebuild  # Rebuild from scratch
+```
+
+### Utilities
+
+```bash
+make check-conn      # Verify your Snow CLI connection
+make clean           # Remove build artifacts and caches
+```
+
+## Interactive Documentation
+
+The frontend includes a built-in documentation site at the root URL with:
+
+- **Core Concepts** — Architecture diagrams, agentic loop visualization, tool orchestration
+- **API Reference** — agent:object, agent:run, threads, and feedback endpoints
+- **SSE Streaming** — Event types, parsing, and real-time response handling
+- **Multi-Turn Conversations** — Thread management, PostgreSQL storage, Snowflake Postgres
+- **Live Playground** — Send requests and inspect raw SSE events
+- **Best Practices** — Links to the official Cortex Agents production guide
+
+The Chat Demo (`/chat`) is the full working implementation of everything the docs teach.
 
 ## Key Concepts
 
@@ -142,6 +159,12 @@ Turn 2:
 ...and so on
 ```
 
+### 4. Persistence Options
+
+- **Local PostgreSQL** — Standard asyncpg connection for conversation storage
+- **Snowflake Postgres** — Fully managed PostgreSQL in Snowflake's AI Data Cloud (same schema, same drivers)
+- **pg_lake (Iceberg)** — Query and write to Iceberg tables directly from Postgres for analytics on conversation data
+
 ## Project Structure
 
 ```
@@ -151,10 +174,17 @@ Turn 2:
 │   │   ├── config.py            # Configuration from Snow CLI
 │   │   ├── api/
 │   │   │   ├── agents.py        # List agents endpoint
+│   │   │   ├── connections.py   # Snow CLI connection management
+│   │   │   ├── conversations.py # Conversation CRUD
 │   │   │   ├── threads.py       # Thread management
-│   │   │   └── run.py           # SSE streaming proxy
+│   │   │   ├── run.py           # SSE streaming proxy
+│   │   │   └── docs.py          # Docs API helpers
 │   │   ├── auth/
 │   │   │   └── snowflake.py     # Snow CLI connection helper
+│   │   ├── db/
+│   │   │   └── queries.py       # PostgreSQL queries
+│   │   ├── models/
+│   │   │   └── schemas.py       # Pydantic models
 │   │   └── services/
 │   │       └── sse_handler.py   # SSE event parsing
 │   ├── Dockerfile
@@ -162,25 +192,43 @@ Turn 2:
 │
 ├── frontend/
 │   ├── app/
-│   │   └── page.tsx             # Main chat interface
+│   │   ├── layout.tsx           # Root layout
+│   │   ├── (docs)/              # Documentation route group
+│   │   │   ├── layout.tsx       # Sidebar navigation
+│   │   │   ├── page.tsx         # Overview (6-card grid)
+│   │   │   ├── concepts/       # Architecture & agentic loop
+│   │   │   ├── api-reference/  # agent-object, agent-run, threads, feedback
+│   │   │   ├── sse-streaming/  # SSE deep dive
+│   │   │   ├── multi-turn/     # Conversations, postgres, threads
+│   │   │   └── playground/     # Live API playground
+│   │   └── chat/
+│   │       └── page.tsx         # Full chat demo
 │   ├── components/
 │   │   ├── AgentPicker.tsx      # Agent selection dropdown
+│   │   ├── ConnectionPicker.tsx # Snow CLI connection picker
 │   │   ├── ChatMessage.tsx      # Message rendering
-│   │   └── StreamingResponse.tsx
+│   │   ├── ChatInput.tsx        # Input with send button
+│   │   ├── ConversationList.tsx # Conversation sidebar
+│   │   ├── Sidebar.tsx          # Collapsible sidebar
+│   │   ├── StatusIndicator.tsx  # Connection status
+│   │   └── docs/
+│   │       └── CodeBlock.tsx    # Syntax-highlighted code blocks
 │   ├── lib/
 │   │   ├── hooks/
-│   │   │   └── useAgentStream.ts
+│   │   │   └── useAgentStream.ts # SSE consumption hook
 │   │   └── types/
-│   │       └── agent.ts
+│   │       ├── agent.ts          # Agent type definitions
+│   │       └── conversation.ts   # Conversation types
 │   ├── Dockerfile
 │   └── package.json
 │
-├── docs/
+├── docs/                         # Supplementary markdown docs
 │   ├── 01-concepts.md
 │   ├── 02-sse-streaming.md
 │   └── 03-multi-turn.md
 │
 ├── docker-compose.yml
+├── Makefile
 └── .env.example
 ```
 
@@ -188,6 +236,7 @@ Turn 2:
 
 - [Cortex Agents Documentation](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents)
 - [Cortex Agents Run API](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-run)
+- [Best Practices for Building Cortex Agents](https://www.snowflake.com/en/developers/guides/best-practices-to-building-cortex-agents)
 - [SSE Specification](https://html.spec.whatwg.org/multipage/server-sent-events.html)
 
 ## License
