@@ -1,5 +1,9 @@
 .PHONY: help install dev dev-db dev-db-stop dev-backend dev-frontend docker-up docker-down docker-logs clean
 
+# Defaults; override via environment or `make VAR=value`
+SNOWFLAKE_CONNECTION_NAME ?= default
+DATABASE_URL ?= postgresql://demo:demo@localhost:5434/cortex_demo
+
 # Default target
 help:
 	@echo "Cortex Agents API Demo - Available Commands"
@@ -25,6 +29,7 @@ help:
 	@echo ""
 	@echo "Environment Variables:"
 	@echo "  SNOWFLAKE_CONNECTION_NAME - Snow CLI connection to use (default: 'default')"
+	@echo "  DATABASE_URL              - Postgres URL (default: Docker Postgres on localhost:5434)"
 	@echo ""
 
 # ============================================
@@ -41,7 +46,7 @@ install:
 dev-backend:
 	@echo "🚀 Starting FastAPI backend on http://localhost:8000"
 	@echo "📖 API docs at http://localhost:8000/docs"
-	cd backend && SNOWFLAKE_CONNECTION_NAME=${SNOWFLAKE_CONNECTION_NAME:-default} \
+	cd backend && SNOWFLAKE_CONNECTION_NAME="$(SNOWFLAKE_CONNECTION_NAME)" DATABASE_URL="$(DATABASE_URL)" \
 		uv run uvicorn app.main:app --reload --port 8000
 
 dev-frontend:
@@ -71,7 +76,7 @@ dev:
 	@echo "✅ Database ready!"
 	@echo ""
 	@trap 'kill 0' EXIT; \
-	(cd backend && DATABASE_URL=postgresql://demo:demo@localhost:5434/cortex_demo SNOWFLAKE_CONNECTION_NAME=$${SNOWFLAKE_CONNECTION_NAME:-default} uv run uvicorn app.main:app --reload --port 8000) & \
+	(cd backend && DATABASE_URL="$(DATABASE_URL)" SNOWFLAKE_CONNECTION_NAME="$(SNOWFLAKE_CONNECTION_NAME)" uv run uvicorn app.main:app --reload --port 8000) & \
 	(cd frontend && npm run dev) & \
 	wait
 
